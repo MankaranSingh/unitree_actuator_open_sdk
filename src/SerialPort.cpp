@@ -21,6 +21,32 @@ inline void log_error(const std::string& msg) {
 inline void log_warning(const std::string& msg) {
     std::cerr << "[WARNING] " << msg << std::endl;
 }
+
+inline uint32_t expected_baudrate_for_motor(MotorType type) {
+    switch (type) {
+        case MotorType::A1:
+            return 4800000;
+        case MotorType::B1:
+            return 6000000;
+        case MotorType::GO_M8010_6:
+        case MotorType::GO_2:
+        default:
+            return 4000000;
+    }
+}
+
+inline void reset_motor_data_on_error(MotorData* data) {
+    if (data == nullptr) {
+        return;
+    }
+    data->correct = 0;
+    data->mode = 0;
+    data->temp = 0;
+    data->merror = 0;
+    data->q = 0.0f;
+    data->dq = 0.0f;
+    data->tau = 0.0f;
+}
 }  // namespace
 
 SerialPort::SerialPort(const std::string& portName,
@@ -59,8 +85,8 @@ void SerialPort::resetSerial(size_t recvLength,
                              stopbits_t stopbits,
                              flowcontrol_t flowcontrol) {
     _recvLength = recvLength;
-    _timeoutSaved.tv_sec = 0;
-    _timeoutSaved.tv_usec = static_cast<decltype(_timeoutSaved.tv_usec)>(timeOutUs);
+    _timeoutSaved.tv_sec = static_cast<decltype(_timeoutSaved.tv_sec)>(timeOutUs / 1000000);
+    _timeoutSaved.tv_usec = static_cast<decltype(_timeoutSaved.tv_usec)>(timeOutUs % 1000000);
     _timeout = _timeoutSaved;
     _blockYN = blockYN;
     _baudrate = baudrate;
@@ -321,6 +347,9 @@ bool SerialPort::sendRecv(MotorCmd* sendMsg, MotorData* recvMsg) {
         return false;
     }
 
+    const size_t timeout_us = static_cast<size_t>(_timeoutSaved.tv_sec) * 1000000 +
+                              static_cast<size_t>(_timeoutSaved.tv_usec);
+
     // Encode command
     sendMsg->modify_data(sendMsg);
     const size_t tx_len = static_cast<size_t>(sendMsg->hex_len);
@@ -342,21 +371,68 @@ bool SerialPort::sendRecv(MotorCmd* sendMsg, MotorData* recvMsg) {
 
     recvMsg->motorType = sendMsg->motorType;
 
-    // Transmit then receive
-    if (send(tx, tx_len) != tx_len) {
-        return false;
+    // Some USB-RS485 adapters cannot sustain the nominal A1/B1 baud rates.
+    // Try a small fallback set and keep the first baud that yields valid frames.
+    uint32_t baud_candidates[5] = {0};
+    size_t candidate_count = 0;
+
+    const auto push_candidate = [&](uint32_t baud) {
+        if (baud == 0) {
+            return;
+        }
+        for (size_t i = 0; i < candidate_count; ++i) {
+            if (baud_candidates[i] == baud) {
+                return;
+            }
+        }
+        if (candidate_count < 5) {
+            baud_candidates[candidate_count++] = baud;
+        }
+    };
+
+    // Keep the currently configured baud first to avoid unnecessary reconfigure.
+    push_candidate(_baudrate);
+    push_candidate(expected_baudrate_for_motor(sendMsg->motorType));
+    if (sendMsg->motorType == MotorType::A1 || sendMsg->motorType == MotorType::B1) {
+        push_candidate(4000000);
+        push_candidate(3000000);
+        push_candidate(2000000);
     }
 
     uint8_t* rx = recvMsg->get_motor_recv_data();
-    const size_t nread = recv(rx, rx_len);
-    if (nread != rx_len) {
-        // Still attempt to decode what we got (but mark invalid).
-        recvMsg->correct = 0;
-        return false;
+
+    for (size_t i = 0; i < candidate_count; ++i) {
+        const uint32_t baud = baud_candidates[i];
+        if (_baudrate != baud) {
+            resetSerial(_recvLength,
+                        baud,
+                        timeout_us,
+                        _blockYN,
+                        _bytesize,
+                        _parity,
+                        _stopbits,
+                        _flowcontrol);
+        }
+
+        if (send(tx, tx_len) != tx_len) {
+            continue;
+        }
+
+        const size_t nread = recv(rx, rx_len);
+        if (nread != rx_len) {
+            reset_motor_data_on_error(recvMsg);
+            continue;
+        }
+
+        recvMsg->extract_data(recvMsg);
+        if (recvMsg->correct != 0) {
+            return true;
+        }
+
+        reset_motor_data_on_error(recvMsg);
     }
 
-    recvMsg->extract_data(recvMsg);
-    return recvMsg->correct != 0;
+    return false;
 }
 
 bool SerialPort::sendRecv(std::vector<MotorCmd>& sendVec, std::vector<MotorData>& recvVec) {

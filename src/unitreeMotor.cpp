@@ -124,7 +124,9 @@ void MotorCmd::modify_data(MotorCmd* motor_s) {
 
             // Command body
             A1B1_motor_send_data.Mdata.mode = static_cast<uint8_t>(motor_s->mode);
-            A1B1_motor_send_data.Mdata.ModifyBit = 0;
+            // For A1/B1 protocol, 0xFF means "no parameter modify".
+            // Using 0 here can make the frame look like a parameter write.
+            A1B1_motor_send_data.Mdata.ModifyBit = 0xFF;
             A1B1_motor_send_data.Mdata.ReadBit = 0;
             A1B1_motor_send_data.Mdata.reserved = 0;
             A1B1_motor_send_data.Mdata.Modify.u32 = 0;
