@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
   MotorCmd    cmd;
   MotorData   data;
 
-  float output_kp = 25;
+  float output_kp = 15;
   float output_kd = 0.6;
   float rotor_kp = 0;
   float rotor_kd = 0;
@@ -44,9 +44,9 @@ int main(int argc, char** argv) {
   output_angle_c = (data.q / gear_ratio) * (180/PI);
   while(true) 
   {
-    sin_counter+=0.0001;
+    sin_counter+= 3 * 0.0001;
     float output_angle_d;
-    output_angle_d = output_angle_c + 90 * sin(2*PI*sin_counter);
+    output_angle_d = output_angle_c + 360 * sin(2*PI*sin_counter);
     float rotor_angle_d = (output_angle_d * (PI/180)) * gear_ratio;
     cmd.motorType = MotorType::A1;
     data.motorType = MotorType::A1;
