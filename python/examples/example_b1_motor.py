@@ -1,5 +1,4 @@
 import time
-import sys
 from unitree_actuator_open_sdk import *
 
 

@@ -13,6 +13,27 @@ Supports: GO-M8010-6 motor, GO2, A1 motor, B1 motor
 make
 ```
 
+This builds the C++ examples by default.
+
+To also build Python bindings:
+
+```bash
+make python
+```
+
+If you use a virtual environment, pin the same interpreter for build and run:
+
+```bash
+make python PYTHON=$(which python)
+```
+
+### CMake (manual)
+
+```bash
+cmake -S . -B build -G Ninja -DUNITREE_BUILD_PYTHON=ON
+cmake --build build -j
+```
+
 ## Add user to dialout group
 
 ```
@@ -78,4 +99,6 @@ python/lib/unitree_actuator_open_sdk/
   _unitree_actuator_open_sdk*.so
 ```
 
-so the upstream-style examples under `python/examples` can run unchanged.
+It also writes a `.pth` file into your active Python environment's site-packages
+that points to `python/lib`, so `import unitree_actuator_open_sdk` works without
+adding custom `sys.path` code.

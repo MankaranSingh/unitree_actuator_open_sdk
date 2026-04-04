@@ -3,14 +3,21 @@
 #include "unitreeMotor/unitreeMotor.h"
 #include <math.h>
 #include <cstdlib>
+#include <vector>
 #define PI 3.1415926
 
 int main(int argc, char** argv) {
 
-  int motor_id = 0;
+  std::vector<int> motor_ids;
   if (argc > 1) {
-    motor_id = std::atoi(argv[1]);
+    for (int i = 1; i < argc; i++) {
+      motor_ids.push_back(std::atoi(argv[i]));
+    }
+  } else {
+    motor_ids.push_back(0);
   }
+
+  int num_motors = motor_ids.size();
 
   // A1 default serial bitrate is 4.8 Mbps.
   SerialPort  serial("/dev/ttyUSB0", 16, 4800000);
@@ -27,52 +34,67 @@ int main(int argc, char** argv) {
   rotor_kp = (output_kp / (gear_ratio * gear_ratio)) / 26.07;
   rotor_kd = (output_kd / (gear_ratio * gear_ratio)) * 100.0;
 
-  cmd.motorType = MotorType::A1;
-  data.motorType = MotorType::A1;
-  cmd.mode  = queryMotorMode(MotorType::A1,MotorMode::FOC);
-  cmd.id    = motor_id;
-  cmd.kp    = 0.0;
-  cmd.kd    = 0.0;
-  cmd.q     = 0.0;
-  cmd.dq    = 0.0;
-  cmd.tau   = 0.0;
-  std::cout << "Using motor id: " << motor_id << std::endl;
-  if (!serial.sendRecv(&cmd,&data)) {
-    std::cerr << "init sendRecv failed" << std::endl;
-  }
-  float output_angle_c;
-  output_angle_c = (data.q / gear_ratio) * (180/PI);
-  while(true) 
-  {
-    sin_counter+= 3 * 0.0001;
-    float output_angle_d;
-    output_angle_d = output_angle_c + 360 * sin(2*PI*sin_counter);
-    float rotor_angle_d = (output_angle_d * (PI/180)) * gear_ratio;
+  // Read initial angle for each motor
+  std::vector<float> output_angle_c(num_motors);
+  for (int i = 0; i < num_motors; i++) {
     cmd.motorType = MotorType::A1;
     data.motorType = MotorType::A1;
-    cmd.mode  = queryMotorMode(MotorType::A1,MotorMode::FOC);
-    cmd.id    = motor_id;
-    cmd.kp    = rotor_kp;
-    cmd.kd    = rotor_kd;
-    cmd.q     = rotor_angle_d;
+    cmd.mode  = queryMotorMode(MotorType::A1, MotorMode::FOC);
+    cmd.id    = motor_ids[i];
+    cmd.kp    = 0.0;
+    cmd.kd    = 0.0;
+    cmd.q     = 0.0;
     cmd.dq    = 0.0;
     cmd.tau   = 0.0;
-    const bool ok = serial.sendRecv(&cmd,&data);
+    std::cout << "Using motor id: " << motor_ids[i] << std::endl;
+    if (!serial.sendRecv(&cmd, &data)) {
+      std::cerr << "init sendRecv failed for motor id " << motor_ids[i] << std::endl;
+    }
+    output_angle_c[i] = (data.q / gear_ratio) * (180 / PI);
+  }
 
+  // Pre-build command and data vectors
+  std::vector<MotorCmd> cmds(num_motors);
+  std::vector<MotorData> datas(num_motors);
+  int foc_mode = queryMotorMode(MotorType::A1, MotorMode::FOC);
+  for (int i = 0; i < num_motors; i++) {
+    cmds[i].motorType = MotorType::A1;
+    datas[i].motorType = MotorType::A1;
+    cmds[i].mode = foc_mode;
+    cmds[i].id   = motor_ids[i];
+    cmds[i].kp   = rotor_kp;
+    cmds[i].kd   = rotor_kd;
+    cmds[i].dq   = 0.0;
+    cmds[i].tau  = 0.0;
+  }
 
-    std::cout <<  std::endl;
-    std::cout <<  "sendRecv.ok: " << ok << std::endl;
-    std::cout <<  "cmd.q(rotor rad): " << cmd.q << std::endl;
-    std::cout <<  "cmd.kp(rotor): " << cmd.kp << std::endl;
-    std::cout <<  "cmd.kd(rotor): " << cmd.kd << std::endl;
-    std::cout <<  "motor.mode: " << (int)data.mode << std::endl;
-    std::cout <<  "motor.q: "    << data.q / gear_ratio    <<  std::endl;
-    std::cout <<  "motor.temp: "   << data.temp   <<  std::endl;
-    std::cout <<  "motor.W: "      << data.dq / gear_ratio     <<  std::endl;
-    std::cout <<  "motor.merror: " << data.merror <<  std::endl;
-    std::cout <<  "rotor_kp: " << rotor_kp <<  std::endl;
-    std::cout <<  "rotor_kd: " << rotor_kd <<  std::endl;
-    std::cout <<  std::endl;
+  while(true) 
+  {
+    sin_counter += 3 * 0.0001;
+
+    for (int i = 0; i < num_motors; i++) {
+      float output_angle_d = output_angle_c[i] + 360 * sin(2 * PI * sin_counter);
+      cmds[i].q = (output_angle_d * (PI / 180)) * gear_ratio;
+    }
+
+    const bool ok = serial.sendRecv(cmds, datas);
+
+    for (int i = 0; i < num_motors; i++) {
+      std::cout <<  std::endl;
+      std::cout <<  "motor_id: " << motor_ids[i] << std::endl;
+      std::cout <<  "sendRecv.ok: " << ok << std::endl;
+      std::cout <<  "cmd.q(rotor rad): " << cmds[i].q << std::endl;
+      std::cout <<  "cmd.kp(rotor): " << cmds[i].kp << std::endl;
+      std::cout <<  "cmd.kd(rotor): " << cmds[i].kd << std::endl;
+      std::cout <<  "motor.mode: " << (int)datas[i].mode << std::endl;
+      std::cout <<  "motor.q: "    << datas[i].q / gear_ratio    <<  std::endl;
+      std::cout <<  "motor.temp: "   << datas[i].temp   <<  std::endl;
+      std::cout <<  "motor.W: "      << datas[i].dq / gear_ratio     <<  std::endl;
+      std::cout <<  "motor.merror: " << datas[i].merror <<  std::endl;
+      std::cout <<  "rotor_kp: " << rotor_kp <<  std::endl;
+      std::cout <<  "rotor_kd: " << rotor_kd <<  std::endl;
+      std::cout <<  std::endl;
+    }
 
     usleep(200);
   }

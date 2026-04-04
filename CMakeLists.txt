@@ -59,6 +59,9 @@ if (DEFINED SKBUILD)
 endif()
 
 if (UNITREE_BUILD_PYTHON)
+  # Use modern pybind11 Python discovery so the selected interpreter controls ABI.
+  set(PYBIND11_FINDPYTHON ON)
+  find_package(Python COMPONENTS Interpreter Development REQUIRED)
   find_package(pybind11 CONFIG REQUIRED)
 
   pybind11_add_module(_unitree_actuator_open_sdk MODULE

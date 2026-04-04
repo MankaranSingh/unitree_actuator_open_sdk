@@ -1,6 +1,7 @@
 #include <unistd.h>
 #include "serialPort/SerialPort.h"
 #include "unitreeMotor/unitreeMotor.h"
+#include <chrono>
 #include <math.h>
 #include <cstdlib>
 #include <vector>
@@ -69,34 +70,32 @@ int main(int argc, char** argv) {
     cmds[i].tau = rotor_tau;
   }
 
+  auto report_t0 = std::chrono::steady_clock::now();
+  int report_count = 0;
+
   while(true) 
   {
-    sin_counter += 3 * 0.0001;
+    sin_counter += 1 * 0.0001;
 
     for (int i = 0; i < num_motors; i++) {
-      float output_angle_d = output_angle_c[i] + 360 * sin(2 * PI * sin_counter);
+      float output_angle_d = output_angle_c[i] + 50.0 * sin(2 * PI * sin_counter);
       cmds[i].q = (output_angle_d * (PI / 180)) * gear_ratio;
     }
 
     // Send to all motors sequentially (inherent serial bus constraint)
-    const bool ok = serial.sendRecv(cmds, datas);
+    serial.sendRecv(cmds, datas);
 
-    for (int i = 0; i < num_motors; i++) {
-      std::cout <<  std::endl;
-      std::cout <<  "motor_id: " << motor_ids[i] << std::endl;
-      std::cout <<  "sendRecv.ok: " << ok << std::endl;
-      std::cout <<  "cmd.q(rotor rad): " << cmds[i].q << std::endl;
-      std::cout <<  "cmd.kp(rotor): " << cmds[i].kp << std::endl;
-      std::cout <<  "cmd.kd(rotor): " << cmds[i].kd << std::endl;
-      std::cout <<  "motor.mode: " << (int)datas[i].mode << std::endl;
-      std::cout <<  "motor.q: "    << datas[i].q / gear_ratio    <<  std::endl;
-      std::cout <<  "motor.temp: "   << datas[i].temp   <<  std::endl;
-      std::cout <<  "motor.W: "      << datas[i].dq / gear_ratio      <<  std::endl;
-      std::cout <<  "motor.merror: " << datas[i].merror <<  std::endl;
-      std::cout <<  std::endl;
+    report_count++;
+    const auto now = std::chrono::steady_clock::now();
+    const std::chrono::duration<double> report_elapsed = now - report_t0;
+    if (report_elapsed.count() >= 2.0) {
+      const double hz = report_count / report_elapsed.count();
+      std::cout << "loop_hz: " << hz << std::endl;
+      report_t0 = now;
+      report_count = 0;
     }
 
-    usleep(200);
+    // usleep(200);
   }
 
 }
